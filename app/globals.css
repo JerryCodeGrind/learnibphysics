@@ -1,26 +1,463 @@
+@import url("https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Syne:wght@400;700;800&display=swap");
 @import "tailwindcss";
 
+/* ─── THEME ─────────────────────────────────────────────────────────────────── */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #02040a;
+  --foreground: #e8eaf0;
+  --accent:     #4fd9e8;
+  --muted:      #8892a4;
 }
-
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: "Space Grotesk", Arial, Helvetica, sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
+/* ─── RESET ──────────────────────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+*, *::before, *::after { cursor: none !important; }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: "Space Grotesk", Arial, Helvetica, sans-serif;
+  overflow: hidden;
+}
+
+/* ─── KEYFRAMES ──────────────────────────────────────────────────────────────── */
+@keyframes loadbar   { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+@keyframes card-in   { to { opacity: 1; transform: translateY(0); } }
+@keyframes spin      { to { transform: rotate(360deg); } }
+@keyframes sim-glow-pulse {
+  0%, 100% { opacity: 0.12; transform: scale(1); }
+  50%       { opacity: 0.22; transform: scale(1.08); }
+}
+
+/* ─── LAYOUT ─────────────────────────────────────────────────────────────────── */
+.ib-root {
+  width: 100vw; height: 100vh;
+  overflow: hidden;
+  background: var(--background);
+}
+
+/* ─── PERSISTENT CANVAS ──────────────────────────────────────────────────────── */
+/* Canvas and its wrapper are purely visual — zero pointer events ever */
+.persistent-canvas-root {
+  position: fixed; inset: 0; z-index: 0;
+  pointer-events: none;
+}
+.persistent-canvas-root canvas {
+  position: fixed; inset: 0;
+  pointer-events: none;
+}
+
+/* ─── VIGNETTE ───────────────────────────────────────────────────────────────── */
+.vignette {
+  position: fixed; inset: 0; z-index: 5; pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 40%, rgba(2,4,10,0.7) 100%);
+}
+
+/* ─── CURSOR ─────────────────────────────────────────────────────────────────── */
+.cursor-dot, .cursor-ring {
+  position: fixed; z-index: 99999; pointer-events: none;
+  border-radius: 50%; transform: translate(-50%, -50%);
+  will-change: left, top;
+}
+.cursor-dot {
+  width: 8px; height: 8px; background: var(--accent);
+  mix-blend-mode: screen;
+  transition: width 0.2s, height 0.2s, background 0.2s;
+}
+.cursor-dot.hovering { width: 16px; height: 16px; background: #f5c842; }
+.cursor-ring {
+  width: 32px; height: 32px;
+  border: 1px solid rgba(79,217,232,0.4);
+  transition: width 0.12s ease, height 0.12s ease, border-color 0.12s ease;
+}
+.cursor-ring.hovering { width: 48px; height: 48px; border-color: rgba(245,200,66,0.5); }
+
+/* ─── TOOLTIP ────────────────────────────────────────────────────────────────── */
+.tooltip {
+  position: fixed; z-index: 20; pointer-events: none;
+  background: rgba(8,13,26,0.9); border: 1px solid;
+  backdrop-filter: blur(12px); padding: 16px 20px;
+  border-radius: 4px; min-width: 180px;
+}
+.tooltip-label { font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; margin-bottom: 6px; }
+.tooltip-name  { font-family: "Syne", sans-serif; font-size: 18px; font-weight: 700; margin-bottom: 4px; color: var(--foreground); }
+.tooltip-sub   { font-size: 12px; color: var(--muted); line-height: 1.5; white-space: pre-line; }
+
+/* ─── HERO LAYER ─────────────────────────────────────────────────────────────── */
+/*
+  POINTER EVENT RULES — read this before touching anything:
+  - .hero-layer is always pointer-events: none (it's a full-screen fixed overlay)
+  - .hero-fade--in turns pointer-events ON for the whole fade div
+  - .hero-fade--out keeps pointer-events: none — nothing inside can receive clicks
+  - NO child of hero-layer (.nav, .hero-text, .legend) may have pointer-events: auto
+    because CSS pointer-events:none on a parent does NOT block children that set auto.
+    All clickability flows from the --in/--out class on the parent only.
+*/
+.hero-layer {
+  position: fixed; inset: 0; z-index: 10;
+  pointer-events: none;
+  display: flex; flex-direction: column;
+}
+.hero-fade { transition: opacity 0.6s ease, transform 0.6s ease; }
+.hero-fade--in  { opacity: 1; transform: translateY(0);    pointer-events: auto; }
+.hero-fade--out { opacity: 0; transform: translateY(-8px); pointer-events: none; }
+
+/* ─── NAV ─────────────────────────────────────────────────────────────────────── */
+/* NO pointer-events: auto here — controlled by parent .hero-fade--in/out */
+.nav {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 28px 48px;
+}
+.nav-logo {
+  font-family: "Syne", sans-serif; font-size: 15px; font-weight: 700;
+  letter-spacing: 0.15em; text-transform: uppercase; color: var(--accent);
+}
+.nav-logo span { color: var(--foreground); }
+.nav-links { list-style: none; display: flex; gap: 40px; }
+.nav-links a {
+  font-size: 13px; letter-spacing: 0.08em; color: var(--muted);
+  text-decoration: none; text-transform: uppercase; transition: color 0.2s;
+}
+.nav-links a:hover { color: var(--foreground); }
+.nav-back {
+  font-family: "Space Grotesk", sans-serif; font-size: 12px; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--muted); background: none; border: none;
+  transition: color 0.2s; padding: 0;
+  /* NO pointer-events: auto — this button lives inside topic-panel-inner
+     which already has pointer-events: auto. Don't override. */
+}
+.nav-back:hover { color: var(--foreground); }
+
+/* ─── BUTTONS ────────────────────────────────────────────────────────────────── */
+.btn-outline {
+  font-family: "Space Grotesk", sans-serif; font-size: 12px; letter-spacing: 0.1em;
+  text-transform: uppercase; padding: 10px 22px; border: 1px solid rgba(79,217,232,0.3);
+  background: transparent; color: var(--accent); border-radius: 2px;
+  transition: background 0.2s, border-color 0.2s;
+}
+.btn-outline:hover { background: rgba(79,217,232,0.08); border-color: var(--accent); }
+.btn-primary {
+  font-family: "Space Grotesk", sans-serif; font-size: 13px; font-weight: 600;
+  letter-spacing: 0.1em; text-transform: uppercase; padding: 14px 32px;
+  background: var(--accent); color: #02040a; border: none;
+  border-radius: 2px; transition: opacity 0.2s, transform 0.15s;
+}
+.btn-primary:hover { opacity: 0.88; transform: translateY(-1px); }
+.btn-ghost {
+  font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);
+  background: none; border: none; font-family: "Space Grotesk", sans-serif;
+  display: flex; align-items: center; gap: 8px; transition: color 0.2s;
+}
+.btn-ghost:hover { color: var(--foreground); }
+
+/* ─── HERO TEXT ──────────────────────────────────────────────────────────────── */
+/* NO pointer-events: auto — parent .hero-fade--in/out controls this */
+.hero-text {
+  flex: 1; display: flex; flex-direction: column; justify-content: center;
+  padding: 0 48px 0 56px; max-width: 520px;
+}
+.hero-eyebrow {
+  font-size: 11px; letter-spacing: 0.25em; text-transform: uppercase;
+  color: var(--accent); margin-bottom: 20px; display: flex; align-items: center; gap: 10px;
+}
+.eyebrow-line { width: 24px; height: 1px; background: var(--accent); flex-shrink: 0; }
+.hero-heading {
+  font-family: "Syne", sans-serif; font-size: clamp(42px,5vw,72px); font-weight: 800;
+  line-height: 1.0; letter-spacing: -0.02em; margin-bottom: 24px; color: var(--foreground);
+}
+.hero-gradient {
+  background: linear-gradient(135deg,#4fd9e8,#a78bfa);
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+}
+.hero-body {
+  font-size: 16px; line-height: 1.7; color: var(--muted);
+  max-width: 400px; margin-bottom: 36px;
+}
+.hero-actions { display: flex; gap: 16px; align-items: center; }
+
+/* ─── LEGEND ─────────────────────────────────────────────────────────────────── */
+/* NO pointer-events: auto — parent .hero-fade--in/out controls this */
+.legend {
+  padding: 28px 48px; display: flex; gap: 32px;
+  align-items: center;
+}
+.legend-item {
+  display: flex; align-items: center; gap: 8px; font-size: 11px;
+  letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted);
+  transition: color 0.2s;
+}
+.legend-item:hover { color: var(--foreground); }
+.legend-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+
+/* ─── TOPIC PANEL ────────────────────────────────────────────────────────────── */
+/*
+  topic-panel: fixed full-screen, pointer-events: none — it's just a flex container
+  topic-panel-inner: the actual scrollable content, pointer-events: auto — clicks land here
+  sim-panel-wrapper: also pointer-events: auto when visible
+  Everything to the right of the panels has pointer-events: none implicitly (no element there)
+*/
+.topic-panel {
+  position: fixed; inset: 0; z-index: 10;
+  pointer-events: none;
+  display: flex; flex-direction: row;
+}
+
+.topic-panel-inner {
+  position: relative;
+  flex-shrink: 0;
+  width: 44%;
+  align-self: stretch;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 36px 48px 80px;
+  pointer-events: auto;
+  background: linear-gradient(
+    to right,
+    rgba(2,4,10,0.92) 0%,
+    rgba(2,4,10,0.75) 72%,
+    rgba(2,4,10,0.0) 100%
+  );
+  opacity: 0;
+  transform: translateX(-16px);
+  transition: opacity 0.55s ease, transform 0.55s ease, width 0.4s ease;
+}
+.topic-panel-inner::-webkit-scrollbar { display: none; }
+.topic-panel--in .topic-panel-inner {
+  opacity: 1;
+  transform: translateX(0);
+}
+.topic-panel--sim-open .topic-panel-inner {
+  width: 36%;
+}
+
+.topic-eyebrow {
+  font-size: 11px; letter-spacing: 0.25em; text-transform: uppercase;
+  color: var(--topic-color, var(--accent)); margin-bottom: 16px;
+  display: flex; align-items: center; gap: 10px;
+}
+.topic-heading {
+  font-family: "Syne", sans-serif; font-size: clamp(40px,4.5vw,72px);
+  font-weight: 800; line-height: 1.0; letter-spacing: -0.03em; margin-bottom: 12px;
+}
+.topic-sub {
+  font-size: 14px; color: var(--muted); line-height: 1.6; margin-bottom: 36px;
+  white-space: pre-line;
+}
+
+/* ─── TOPIC UNIT CARDS ───────────────────────────────────────────────────────── */
+.topic-units-list {
+  display: flex; flex-direction: column; gap: 1px;
+  border-top: 1px solid rgba(255,255,255,0.06);
+}
+.topic-card {
+  padding: 22px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+  display: flex; flex-direction: column; gap: 10px;
+  opacity: 0; transform: translateY(12px);
+  animation: card-in 0.4s ease forwards;
+}
+.topic-card--active { background: rgba(255,255,255,0.015); }
+
+.card-number {
+  font-family: "Syne", sans-serif; font-size: 10px;
+  font-weight: 700; letter-spacing: 0.2em;
+}
+.card-title {
+  font-family: "Syne", sans-serif; font-size: 16px;
+  font-weight: 700; color: var(--foreground); line-height: 1.2;
+}
+.card-points { list-style: none; display: flex; flex-direction: column; gap: 5px; }
+.card-points li {
+  font-size: 12px; color: var(--muted); padding-left: 14px;
+  position: relative; line-height: 1.5;
+}
+.card-points li::before {
+  content: "–"; position: absolute; left: 0;
+  color: var(--topic-color, var(--accent)); opacity: 0.6;
+}
+.card-actions {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px;
+}
+.card-btn {
+  font-family: "Space Grotesk", sans-serif; font-size: 10px; letter-spacing: 0.12em;
+  text-transform: uppercase; padding: 7px 14px; background: transparent; border: 1px solid;
+  border-radius: 2px;
+  transition: background 0.2s;
+}
+.card-btn:hover {
+  background: color-mix(in srgb, var(--topic-color, var(--accent)) 10%, transparent);
+}
+.card-sim-btn {
+  font-family: "Space Grotesk", sans-serif; font-size: 10px; letter-spacing: 0.1em;
+  text-transform: uppercase; padding: 7px 14px; border: 1px solid;
+  border-radius: 2px; background: transparent;
+  transition: background 0.2s, color 0.2s, border-color 0.2s, transform 0.15s;
+}
+.card-sim-btn:hover { transform: translateY(-1px); }
+.card-sim-btn--active { font-weight: 600; }
+
+/* ─── PhET CREDIT ────────────────────────────────────────────────────────────── */
+.phet-credit {
+  margin-top: 40px; font-size: 10px; color: rgba(136,146,164,0.4);
+  display: flex; flex-direction: column; gap: 4px; letter-spacing: 0.05em;
+}
+.phet-credit a {
+  color: rgba(136,146,164,0.6); text-decoration: none;
+  transition: color 0.2s;
+}
+.phet-credit a:hover { color: var(--muted); }
+
+/* ─── SIM PANEL WRAPPER ──────────────────────────────────────────────────────── */
+.sim-panel-wrapper {
+  flex: 1;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(20px);
+  transition: opacity 0.4s ease 0.12s, transform 0.4s ease 0.12s;
+  display: flex;
+  align-self: stretch;
+  overflow: hidden;
+  padding: 16px 20px 16px 0;
+}
+.sim-panel-wrapper--in {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+/* ─── SIM PANEL ──────────────────────────────────────────────────────────────── */
+.sim-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: rgba(4, 8, 18, 0.84);
+  backdrop-filter: blur(20px);
+  border: 1px solid rgba(255,255,255,0.07);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.sim-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+  background: rgba(255,255,255,0.02);
+  flex-shrink: 0;
+}
+.sim-header-left {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+}
+.sim-badge {
+  font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--topic-color, var(--accent));
+  border: 1px solid currentColor; border-radius: 2px;
+  padding: 2px 6px; flex-shrink: 0; opacity: 0.75;
+}
+.sim-title-text {
+  font-family: "Syne", sans-serif; font-size: 12px; font-weight: 700;
+  color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sim-header-right {
+  display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+}
+.sim-external-btn {
+  font-size: 14px; color: var(--muted); text-decoration: none;
+  width: 26px; height: 26px; display: flex; align-items: center; justify-content: center;
+  border-radius: 3px; transition: background 0.15s, color 0.15s;
+}
+.sim-external-btn:hover { background: rgba(255,255,255,0.06); color: var(--foreground); }
+.sim-close-btn {
+  font-size: 12px; color: var(--muted); background: none; border: none;
+  width: 26px; height: 26px; display: flex; align-items: center; justify-content: center;
+  border-radius: 3px; transition: background 0.15s, color 0.15s;
+}
+.sim-close-btn:hover { background: rgba(255,80,80,0.12); color: #ff6b6b; }
+
+.sim-content {
+  flex: 1; position: relative; overflow: hidden;
+}
+
+.sim-launch-screen {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 18px; padding: 40px; text-align: center;
+}
+.sim-launch-glow {
+  position: absolute;
+  width: 50%; height: 50%;
+  left: 25%; top: 25%;
+  border-radius: 50%;
+  filter: blur(60px);
+  pointer-events: none;
+  animation: sim-glow-pulse 3s ease-in-out infinite;
+}
+.sim-launch-icon { position: relative; z-index: 1; opacity: 0.85; }
+.sim-launch-name {
+  font-family: "Syne", sans-serif; font-size: 18px; font-weight: 800;
+  color: var(--foreground); position: relative; z-index: 1; letter-spacing: -0.02em;
+}
+.sim-launch-tip {
+  font-size: 12px; color: var(--muted); line-height: 1.65;
+  max-width: 320px; position: relative; z-index: 1;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid rgba(255,255,255,0.06);
+  border-radius: 4px; padding: 14px 16px; text-align: left;
+}
+.sim-tip-label {
+  display: block; font-size: 9px; letter-spacing: 0.2em; text-transform: uppercase;
+  color: var(--topic-color, var(--accent)); margin-bottom: 7px; opacity: 0.8;
+}
+.sim-launch-btn {
+  font-family: "Space Grotesk", sans-serif; font-size: 12px; font-weight: 700;
+  letter-spacing: 0.1em; text-transform: uppercase;
+  color: #02040a; border: none; border-radius: 3px;
+  padding: 13px 32px; position: relative; z-index: 1;
+  transition: opacity 0.2s, transform 0.15s;
+}
+.sim-launch-btn:hover { opacity: 0.88; transform: translateY(-1px); }
+.sim-launch-credit {
+  font-size: 9px; color: rgba(136,146,164,0.35);
+  position: relative; z-index: 1; letter-spacing: 0.06em;
+}
+
+.sim-loading {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 14px;
+}
+.sim-loading-ring {
+  width: 28px; height: 28px;
+  border: 2px solid rgba(255,255,255,0.08);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+.sim-loading-text { font-size: 11px; color: var(--muted); letter-spacing: 0.1em; }
+
+.sim-iframe {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  border: none; transition: opacity 0.4s ease;
+}
+
+/* ─── LOADING SCREEN ─────────────────────────────────────────────────────────── */
+.loading-screen {
+  position: fixed; inset: 0; z-index: 100; background: #02040a;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 20px; opacity: 0; pointer-events: none; transition: opacity 0.8s;
+}
+.loading-screen.visible { opacity: 1; pointer-events: auto; }
+.loading-label {
+  font-size: 11px; letter-spacing: 0.3em; text-transform: uppercase; color: var(--muted);
+}
+.loading-bar-track {
+  width: 200px; height: 1px; background: rgba(255,255,255,0.1);
+  position: relative; overflow: hidden;
+}
+.loading-bar-fill {
+  position: absolute; inset: 0; background: var(--accent);
+  animation: loadbar 1.4s ease forwards;
 }
