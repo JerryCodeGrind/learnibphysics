@@ -3,6 +3,7 @@ import "@/app/globals.css";
 import { SolarProvider } from "@/app/SolarContext";
 import PersistentCanvas from "@/app/PersistentCanvas";
 import TopicPanel from "@/app/TopicPanel";
+import HomeScene from "@/app/HomeScene";
 
 export const metadata: Metadata = {
   title: "IB Physics",
@@ -16,6 +17,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <SolarProvider>
           <PersistentCanvas />
           <TopicPanel />
+          <HomeScene />
           {children}
         </SolarProvider>
       </body>

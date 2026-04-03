@@ -13,56 +13,116 @@ export type Topic = typeof TOPICS[0];
 
 interface SolarContextValue {
   activeTopic: Topic | null;
-  setActiveTopic: (t: Topic | null) => void;
+  setActiveTopic: (t: Topic | null, noUrlChange?: boolean) => void;
   heroVisible: boolean;
+  loadingDone: boolean;
+  panelHidden: boolean;
+  setPanelHidden: (v: boolean) => void;
   notifyCanvasReady: () => void;
+  notifyBackComplete: () => void;
+  notifyLoadingComplete: () => void;
 }
 
 const SolarContext = createContext<SolarContextValue>({
   activeTopic: null,
   setActiveTopic: () => {},
   heroVisible: true,
+  loadingDone: false,
+  panelHidden: false,
+  setPanelHidden: () => {},
   notifyCanvasReady: () => {},
+  notifyBackComplete: () => {},
+  notifyLoadingComplete: () => {},
 });
 
 export function SolarProvider({ children }: { children: ReactNode }) {
   const [activeTopic, setActiveTopicRaw] = useState<Topic | null>(null);
+  // Always start true (server + client match → no hydration mismatch).
+  // useEffect corrects it client-side when there is a slug in the URL.
+  const [heroVisible,  setHeroVisible]  = useState(true);
+  const [loadingDone,  setLoadingDone]  = useState(false);
+  const [panelHidden,  setPanelHidden]  = useState(false);
 
-  // ── Fix: useRef does NOT call function initialisers (unlike useState).
-  //    Read the slug eagerly and store the string result directly.
-  const pendingSlugRef = useRef<string | null>(null);
+  const loadingDoneRef  = useRef(false);
+  const pendingTopicRef = useRef<Topic | null>(null);
+
+  // Correct heroVisible client-side (runs only on client, no hydration mismatch)
   useEffect(() => {
-    // Runs once on mount (client only). Grab the slug from the current URL.
     const slug = window.location.pathname.replace(/^\//, "").split("/")[0];
-    const match = TOPICS.find(t => t.slug === slug);
-    pendingSlugRef.current = match?.slug ?? null;
+    if (TOPICS.find(t => t.slug === slug)) setHeroVisible(false);
   }, []);
 
-  const setActiveTopic = useCallback((t: Topic | null) => {
+  const setActiveTopic = useCallback((t: Topic | null, noUrlChange = false) => {
     setActiveTopicRaw(t);
-    const url = t ? `/${t.slug}` : "/";
-    if (typeof window !== "undefined" && window.location.pathname !== url) {
-      window.history.pushState({}, "", url);
+    if (t) setHeroVisible(false);
+    if (!noUrlChange) {
+      const url = t ? `/${t.slug}` : "/";
+      if (typeof window !== "undefined" && window.location.pathname !== url) {
+        window.history.pushState({}, "", url);
+      }
     }
   }, []);
 
-  // Called by SolarCanvas after init() completes — scene is ready to animate.
+  // Called by SolarCanvas after canvas init.
+  // Reads URL directly (avoids useEffect race with SolarCanvas's useEffect).
   const notifyCanvasReady = useCallback(() => {
-    const slug = pendingSlugRef.current;
-    pendingSlugRef.current = null;
-    if (slug) {
-      const topic = TOPICS.find(t => t.slug === slug);
-      // Use setActiveTopicRaw so we don't re-push to history (URL is already correct).
-      if (topic) setActiveTopicRaw(topic);
+    const seg = window.location.pathname.replace(/^\//, "").split("/")[0];
+    const topic = TOPICS.find(t => t.slug === seg);
+    if (!topic) return;
+    setHeroVisible(false);
+    if (loadingDoneRef.current) {
+      setActiveTopicRaw(topic);
+    } else {
+      pendingTopicRef.current = topic;
     }
+  }, []);
+
+  // Called by HomeScene when the 1500ms loading screen finishes.
+  // Triggers any topic animation that was waiting behind the loading screen.
+  const notifyLoadingComplete = useCallback(() => {
+    loadingDoneRef.current = true;
+    setLoadingDone(true);
+    const topic = pendingTopicRef.current;
+    if (topic) {
+      pendingTopicRef.current = null;
+      setHeroVisible(false); // ensure hero is hidden before animation starts
+      setActiveTopicRaw(topic);
+    }
+  }, []);
+
+  // Called by SolarCanvas after zoom-OUT animation completes.
+  const notifyBackComplete = useCallback(() => {
+    setHeroVisible(true);
+  }, []);
+
+  // Browser back / forward button support
+  useEffect(() => {
+    const handlePop = () => {
+      const seg = window.location.pathname.replace(/^\//, "").split("/")[0];
+      const topic = TOPICS.find(t => t.slug === seg);
+      if (topic) {
+        setActiveTopicRaw(topic);
+        setHeroVisible(false);
+      } else {
+        setActiveTopicRaw(null);
+        // heroVisible → true only after canvas zoom-out (notifyBackComplete)
+      }
+    };
+    window.addEventListener("popstate", handlePop);
+    return () => window.removeEventListener("popstate", handlePop);
   }, []);
 
   return (
     <SolarContext.Provider value={{
       activeTopic,
       setActiveTopic,
-      heroVisible: activeTopic === null,
+      heroVisible,
+      loadingDone,
+      panelHidden,
+      setPanelHidden,
       notifyCanvasReady,
+      notifyBackComplete,
+      notifyLoadingComplete,
     }}>
       {children}
     </SolarContext.Provider>

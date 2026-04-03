@@ -12,6 +12,12 @@ interface SolarCanvasProps {
   onPlanetClick?: (topic: Topic) => void;
 }
 
+// Fixed offsets so every planet appears consistently on the right portion of screen.
+// CAM_OFFSET: camera sits left of and in-front of the planet (world-space, relative to planet).
+// LOOK_SHIFT: camera looks slightly left of the planet → planet appears right of panel.
+const CAM_OFFSET  = new THREE.Vector3(-5, 1.5, 8);
+const LOOK_SHIFT  = new THREE.Vector3(-2.5, 0, 0);
+
 function makeGlowSprite(hexColor: string, scale: number) {
   const size = 256;
   const cv = document.createElement("canvas");
@@ -78,7 +84,7 @@ function makeParticleBurst(scene: THREE.Scene, position: THREE.Vector3, color: s
 }
 
 export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps) {
-  const { activeTopic, notifyCanvasReady } = useSolar();
+  const { activeTopic, notifyCanvasReady, notifyBackComplete } = useSolar();
 
   const canvasRef   = useRef<HTMLCanvasElement>(null);
   const sceneRef    = useRef<THREE.Scene | null>(null);
@@ -89,20 +95,25 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
     group: THREE.Group; mesh: THREE.Mesh; topic: Topic;
     initAngle: number; frozenAngle: number | null; worldPos: THREE.Vector3;
   }[]>([]);
-  const sunRef        = useRef<THREE.Mesh | null>(null);
-  const sceneGroupRef = useRef<THREE.Group | null>(null);
-  const camTargetRef  = useRef({ x: 0, y: 0 });
-  const camCurrentRef = useRef({ x: 0, y: 0 });
-  const mouseRef      = useRef(new THREE.Vector2());
-  const raycasterRef  = useRef(new THREE.Raycaster());
-  const isAnimatingRef  = useRef(false);
-  const activeSlugRef   = useRef<string | null>(null);
-  const burstCleanupRef = useRef<(() => void) | null>(null);
-  const orbitLinesRef   = useRef<THREE.LineBasicMaterial[]>([]);
+  const sunRef           = useRef<THREE.Mesh | null>(null);
+  const sceneGroupRef    = useRef<THREE.Group | null>(null);
+  const sceneGroupAngle  = useRef(0);
+  const prevElapsed      = useRef(0);
+  const camTargetRef     = useRef({ x: 0, y: 0 });
+  const camCurrentRef    = useRef({ x: 0, y: 0 });
+  const mouseRef         = useRef(new THREE.Vector2());
+  const raycasterRef     = useRef(new THREE.Raycaster());
+  const isAnimatingRef   = useRef(false);
+  const activeSlugRef    = useRef<string | null>(null);
+  const burstCleanupRef  = useRef<(() => void) | null>(null);
+  const orbitMatRef      = useRef<THREE.LineBasicMaterial[]>([]);
+  const orbitLineRef     = useRef<THREE.Line[]>([]);
   const onHoverRef       = useRef(onHover);
   const onPlanetClickRef = useRef(onPlanetClick);
+  const notifyBackRef    = useRef(notifyBackComplete);
   useEffect(() => { onHoverRef.current = onHover; }, [onHover]);
   useEffect(() => { onPlanetClickRef.current = onPlanetClick; }, [onPlanetClick]);
+  useEffect(() => { notifyBackRef.current = notifyBackComplete; }, [notifyBackComplete]);
 
   const init = useCallback(() => {
     const canvas = canvasRef.current;
@@ -160,18 +171,22 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
     sceneGroup.add(sun);
     sunRef.current = sun;
 
-    // Orbit rings — flat at Y=0
+    // Orbit rings
     TOPICS.forEach(({ orbit }) => {
       const pts = Array.from({ length: 129 }, (_, k) => {
         const a = (k / 128) * Math.PI * 2;
         return new THREE.Vector3(Math.cos(a) * orbit, 0, Math.sin(a) * orbit);
       });
-      const lineMat = new THREE.LineBasicMaterial({ color: 0x1a2a3a, transparent: true, opacity: 0.4 });
-      orbitLinesRef.current.push(lineMat);
-      sceneGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat));
+      const mat = new THREE.LineBasicMaterial({
+        color: 0x1a2a3a, transparent: true, opacity: 0.4, depthWrite: false,
+      });
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat);
+      orbitMatRef.current.push(mat);
+      orbitLineRef.current.push(line);
+      sceneGroup.add(line);
     });
 
-    // Planets at Y=0
+    // Planets
     const initialAngles = TOPICS.map(() => Math.random() * Math.PI * 2);
     planetsRef.current = TOPICS.map((topic) => {
       const color = new THREE.Color(topic.color);
@@ -206,17 +221,21 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
     sceneGroup.add(new THREE.PointLight(0xfff4d0, 4, 100));
     scene.add(new THREE.AmbientLight(0x223366, 2));
 
-    // Signal to context that the scene is built and animations can fire
     notifyCanvasReady();
   }, [notifyCanvasReady]);
 
   const startLoop = useCallback(() => {
     let lastHovered: (typeof planetsRef.current)[0] | null = null;
+    let firstFrame = true;
 
     function loop() {
       requestAnimationFrame(loop);
       clockRef.current.update();
-      const t        = clockRef.current.getElapsed();
+      const t  = clockRef.current.getElapsed();
+      const dt = firstFrame ? 0 : Math.min(t - prevElapsed.current, 0.05);
+      firstFrame = false;
+      prevElapsed.current = t;
+
       const scene    = sceneRef.current;
       const camera   = cameraRef.current;
       const renderer = rendererRef.current;
@@ -227,6 +246,7 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
 
       if (!isAnimatingRef.current) {
         if (activeSlugRef.current === null) {
+          // ── Orbit mode ────────────────────────────────────────────────────────
           planetsRef.current.forEach(p => {
             if (p.frozenAngle === null) p.group.rotation.y = p.initAngle + t * p.topic.speed;
             p.mesh.rotation.y += 0.003;
@@ -238,24 +258,38 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
           camera.position.x = cur.x;
           camera.position.y = 22 + cur.y;
           camera.lookAt(0, 0, 0);
+
+          // SceneGroup slow rotation — accumulates dt so it pauses cleanly during animations
+          if (sceneGroupRef.current) {
+            sceneGroupAngle.current += dt * 0.004;
+            sceneGroupRef.current.rotation.y = sceneGroupAngle.current;
+          }
         } else {
+          // ── Focused mode — planet on right side, subtle parallax ──────────────
           const focused = planetsRef.current.find(p => p.topic.slug === activeSlugRef.current);
           if (focused) {
             focused.mesh.rotation.y += 0.012;
             focused.mesh.rotation.z += 0.002;
-            const camTarget = focused.worldPos.clone().add(
-              new THREE.Vector3(-focused.topic.orbit * 0.6, 0, 6)
-            );
-            camera.position.lerp(camTarget, 0.015);
-            camera.lookAt(focused.worldPos);
+
+            const cur = camCurrentRef.current;
+            const tgt = camTargetRef.current;
+            cur.x += (tgt.x - cur.x) * 0.03;
+            cur.y += (tgt.y - cur.y) * 0.03;
+
+            // Fixed camera position relative to planet (consistent for all orbits)
+            const baseTarget = focused.worldPos.clone().add(CAM_OFFSET);
+            baseTarget.x += cur.x * 0.2;
+            baseTarget.y += cur.y * 0.15;
+            camera.position.lerp(baseTarget, 0.015);
+
+            // Look slightly left of planet → planet appears right of the panel
+            const lookAt = focused.worldPos.clone().add(LOOK_SHIFT);
+            camera.lookAt(lookAt);
           }
         }
       }
 
-      if (sceneGroupRef.current && activeSlugRef.current === null) {
-        sceneGroupRef.current.rotation.y = t * 0.004;
-      }
-
+      // Raycasting only in orbit mode
       if (activeSlugRef.current === null) {
         raycasterRef.current.setFromCamera(mouseRef.current, camera);
         const hits = raycasterRef.current.intersectObjects(planetsRef.current.map(p => p.mesh));
@@ -288,9 +322,14 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
       const scene  = sceneRef.current;
 
       if (!activeTopic) {
-        // ── Going BACK to solar system ────────────────────────────────────────
-        if (burstCleanupRef.current) { burstCleanupRef.current(); burstCleanupRef.current = null; }
+        // ── Going BACK to solar system ─────────────────────────────────────────
         const prevSlug = activeSlugRef.current;
+        // CRITICAL: if there was no previous topic (initial render fires this
+        // effect with activeTopic=null), do nothing — avoid spurious zoom-out
+        // that calls notifyBackComplete and turns heroVisible back on.
+        if (prevSlug === null) return;
+
+        if (burstCleanupRef.current) { burstCleanupRef.current(); burstCleanupRef.current = null; }
         activeSlugRef.current  = null;
         isAnimatingRef.current = true;
 
@@ -307,18 +346,20 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
               camera.lookAt(prev?.worldPos ?? new THREE.Vector3(0, 0, 0));
             },
             onComplete: () => {
-              // ── Only fade EVERYTHING back in once the camera has fully returned ──
               isAnimatingRef.current = false;
               camTargetRef.current  = { x: 0, y: 0 };
               camCurrentRef.current = { x: 0, y: 0 };
+
+              // Correct initAngle so planets resume orbiting from frozen positions
+              const elapsed = clockRef.current.getElapsed();
               planetsRef.current.forEach(p => {
                 if (p.frozenAngle !== null) {
-                  p.initAngle   = p.frozenAngle - clockRef.current.getElapsed() * p.topic.speed;
+                  p.initAngle   = p.frozenAngle - elapsed * p.topic.speed;
                   p.frozenAngle = null;
                 }
               });
 
-              // Fade in planets, sun and orbit lines AFTER camera arrives
+              // Fade everything back in
               planetsRef.current.forEach(p => {
                 gsap.to(p.mesh.material as THREE.MeshStandardMaterial, { opacity: 1, duration: 0.6 });
                 p.mesh.children.forEach(child => {
@@ -333,14 +374,46 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
                     gsap.to((child as THREE.Sprite).material, { opacity: 1, duration: 0.6 });
                 });
               }
-              orbitLinesRef.current.forEach(m => gsap.to(m, { opacity: 0.4, duration: 0.6 }));
+              orbitLineRef.current.forEach(line => { line.visible = true; });
+              orbitMatRef.current.forEach(m => gsap.to(m, { opacity: 0.4, duration: 0.6 }));
+
+              notifyBackRef.current?.();
             },
           });
         }
 
       } else {
-        // ── Zooming INTO a planet ─────────────────────────────────────────────
+        // ── Zooming INTO a planet (or switching from another topic) ───────────
         if (activeSlugRef.current === activeTopic.slug) return;
+
+        const prevSlug = activeSlugRef.current;
+
+        // When switching from another zoomed topic: reset first
+        if (prevSlug !== null && camera) {
+          gsap.killTweensOf(camera.position);
+          if (burstCleanupRef.current) { burstCleanupRef.current(); burstCleanupRef.current = null; }
+          planetsRef.current.forEach(p => {
+            gsap.killTweensOf(p.mesh.material);
+            (p.mesh.material as THREE.MeshStandardMaterial).opacity = 1;
+            p.mesh.children.forEach(child => {
+              if ((child as any).material) {
+                gsap.killTweensOf((child as any).material);
+                (child as any).material.opacity = child.userData.baseOpacity ?? 1;
+              }
+            });
+          });
+          if (sunRef.current) {
+            gsap.killTweensOf(sunRef.current.material);
+            (sunRef.current.material as THREE.MeshBasicMaterial).opacity = 1;
+            sunRef.current.children.forEach(child => {
+              if ((child as THREE.Sprite).isSprite) {
+                gsap.killTweensOf((child as THREE.Sprite).material);
+                (child as THREE.Sprite).material.opacity = 1;
+              }
+            });
+          }
+        }
+
         activeSlugRef.current = activeTopic.slug;
 
         const planet = planetsRef.current.find(p => p.topic.slug === activeTopic.slug);
@@ -351,7 +424,9 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
         planet.mesh.getWorldPosition(planet.worldPos);
         const planetPos = planet.worldPos.clone();
 
-        // Fade out everything that isn't the target planet
+        orbitLineRef.current.forEach(line => { line.visible = false; });
+
+        // Fade out non-target elements
         planetsRef.current.forEach(p => {
           if (p.topic.slug === activeTopic.slug) return;
           gsap.to(p.mesh.material as THREE.MeshStandardMaterial, { opacity: 0, duration: 0.5 });
@@ -367,16 +442,15 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
               gsap.to((child as THREE.Sprite).material, { opacity: 0, duration: 0.4 });
           });
         }
-        // ── Also hide orbit rings when zooming into a planet ──────────────────
-        orbitLinesRef.current.forEach(m => gsap.to(m, { opacity: 0, duration: 0.4 }));
 
-        const zoomTarget = planetPos.clone().add(
-          new THREE.Vector3(-planet.topic.orbit * 0.55, 1.5, 7)
-        );
+        // Camera target: fixed offset → planet always appears on right of left panel
+        const zoomTarget = planetPos.clone().add(CAM_OFFSET);
+        const lookAt     = planetPos.clone().add(LOOK_SHIFT);
+
         gsap.to(camera.position, {
           x: zoomTarget.x, y: zoomTarget.y, z: zoomTarget.z,
           duration: 1.3, ease: "power2.inOut",
-          onUpdate: () => camera.lookAt(planetPos),
+          onUpdate: () => camera.lookAt(lookAt),
           onComplete: () => {
             if (scene) {
               if (burstCleanupRef.current) burstCleanupRef.current();
@@ -392,9 +466,9 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
     return () => clearTimeout(id);
   }, [activeTopic]);
 
-  // Click — orbit mode only, stable ref-based handler
+  // Planet click — orbit mode only
   useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
+    const handleClick = () => {
       if (activeSlugRef.current !== null || isAnimatingRef.current) return;
       const camera = cameraRef.current;
       if (!camera) return;
@@ -408,7 +482,7 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
     return () => window.removeEventListener("click", handleClick);
   }, []);
 
-  // Mouse — always update, no conditions
+  // Mouse tracking
   useEffect(() => {
     const onMouse = (e: MouseEvent) => {
       mouseRef.current.x =  (e.clientX / window.innerWidth)  * 2 - 1;
@@ -438,8 +512,5 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
     startLoop();
   }, [init, startLoop]);
 
-  // pointer-events: none is CRITICAL — all interaction goes through window-level
-  // listeners (mousemove, click) so the canvas must never intercept DOM events.
-  // Without this it blocks every button, scroll, and hover on the page.
   return <canvas ref={canvasRef} style={{ position: "fixed", inset: 0, pointerEvents: "none" }} />;
 }

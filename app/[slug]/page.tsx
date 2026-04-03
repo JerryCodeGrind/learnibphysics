@@ -5,21 +5,20 @@ import { notFound } from "next/navigation";
 
 export default function TopicPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = use(params);
-  const { setActiveTopic, activeTopic } = useSolar();
+  const { setActiveTopic, activeTopic, loadingDone } = useSolar();
 
   const topic = TOPICS.find(t => t.slug === slug);
   if (!topic) notFound();
 
   useEffect(() => {
-    // Hard navigation landed here — set the topic so canvas animates in.
-    // setActiveTopic now uses history.pushState (not router.push) so this
-    // won't cause another navigation loop.
+    // Direct URL: SolarContext handles the animation via notifyLoadingComplete.
+    // Client-side nav: loadingDone is already true, so we trigger here.
+    if (!loadingDone) return;
     if (activeTopic?.slug !== slug) {
       setActiveTopic(topic!);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug]);
+  }, [slug, loadingDone]);
 
-  // Layout (PersistentCanvas + TopicPanel) renders everything visual.
   return null;
 }
