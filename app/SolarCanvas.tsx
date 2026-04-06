@@ -338,13 +338,18 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
         });
 
         if (camera) {
+          // Smoothly interpolate lookAt from focused planet toward scene center
+          const prevPlanet = planetsRef.current.find(p => p.topic.slug === prevSlug);
+          const startLook = prevPlanet
+            ? prevPlanet.worldPos.clone().add(LOOK_SHIFT)
+            : new THREE.Vector3(0, 0, 0);
+          const lookProxy = { x: startLook.x, y: startLook.y, z: startLook.z };
+          gsap.to(lookProxy, { x: 0, y: 0, z: 0, duration: 1.1, ease: "power2.inOut" });
+
           gsap.to(camera.position, {
             x: 0, y: 22, z: 52,
             duration: 1.1, ease: "power2.inOut",
-            onUpdate: () => {
-              const prev = planetsRef.current.find(p => p.topic.slug === prevSlug);
-              camera.lookAt(prev?.worldPos ?? new THREE.Vector3(0, 0, 0));
-            },
+            onUpdate: () => camera.lookAt(lookProxy.x, lookProxy.y, lookProxy.z),
             onComplete: () => {
               isAnimatingRef.current = false;
               camTargetRef.current  = { x: 0, y: 0 };
@@ -394,7 +399,8 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
           if (burstCleanupRef.current) { burstCleanupRef.current(); burstCleanupRef.current = null; }
           planetsRef.current.forEach(p => {
             gsap.killTweensOf(p.mesh.material);
-            (p.mesh.material as THREE.MeshStandardMaterial).opacity = 1;
+            const mat = p.mesh.material as THREE.MeshStandardMaterial;
+            mat.opacity = 1;
             p.mesh.children.forEach(child => {
               if ((child as any).material) {
                 gsap.killTweensOf((child as any).material);
@@ -420,7 +426,10 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
         if (!planet || !camera) return;
 
         isAnimatingRef.current = true;
-        planet.frozenAngle = planet.group.rotation.y;
+        // Freeze ALL planets so they all resume from exact positions when returning
+        planetsRef.current.forEach(p => {
+          if (p.frozenAngle === null) p.frozenAngle = p.group.rotation.y;
+        });
         planet.mesh.getWorldPosition(planet.worldPos);
         const planetPos = planet.worldPos.clone();
 
@@ -447,10 +456,14 @@ export default function SolarCanvas({ onHover, onPlanetClick }: SolarCanvasProps
         const zoomTarget = planetPos.clone().add(CAM_OFFSET);
         const lookAt     = planetPos.clone().add(LOOK_SHIFT);
 
+        // Smoothly interpolate lookAt from scene center toward the planet
+        const lookProxy = { x: 0, y: 0, z: 0 };
+        gsap.to(lookProxy, { x: lookAt.x, y: lookAt.y, z: lookAt.z, duration: 1.3, ease: "power2.inOut" });
+
         gsap.to(camera.position, {
           x: zoomTarget.x, y: zoomTarget.y, z: zoomTarget.z,
           duration: 1.3, ease: "power2.inOut",
-          onUpdate: () => camera.lookAt(lookAt),
+          onUpdate: () => camera.lookAt(lookProxy.x, lookProxy.y, lookProxy.z),
           onComplete: () => {
             if (scene) {
               if (burstCleanupRef.current) burstCleanupRef.current();

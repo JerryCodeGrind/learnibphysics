@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "@/app/globals.css";
+import "katex/dist/katex.min.css";
 import { SolarProvider } from "@/app/SolarContext";
 import PersistentCanvas from "@/app/PersistentCanvas";
 import TopicPanel from "@/app/TopicPanel";

@@ -32,9 +32,10 @@ function CustomCursor({ isHovering }: { isHovering: boolean }) {
 
 export default function HomeScene() {
   const { heroVisible, setActiveTopic, notifyLoadingComplete } = useSolar();
-  const [loading,  setLoading]  = useState(true);
-  const [hovered,  setHovered]  = useState<HoveredPlanet>(null);
-  const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+  const [loading,      setLoading]      = useState(true);
+  const [showLoading,  setShowLoading]  = useState(true); // false = don't render loading screen
+  const [hovered,      setHovered]      = useState<HoveredPlanet>(null);
+  const [mousePos,     setMousePos]     = useState({ x: 0, y: 0 });
 
   useEffect(() => {
     const onHover = (e: Event) => setHovered((e as CustomEvent).detail);
@@ -50,7 +51,19 @@ export default function HomeScene() {
 
   // Loading screen runs once. After it fades, fire notifyLoadingComplete so any
   // pending topic animation (from a direct URL visit) can play.
+  // If navigating directly to a planet URL, skip the loading screen entirely.
   useEffect(() => {
+    const slug = window.location.pathname.replace(/^\//, "").split("/")[0];
+    const isDirectPlanet = TOPICS.some(t => t.slug === slug);
+
+    if (isDirectPlanet) {
+      // Don't render the loading screen at all — skip straight to animation
+      setShowLoading(false);
+      setLoading(false);
+      notifyLoadingComplete();
+      return;
+    }
+
     const t = setTimeout(() => {
       setLoading(false);
       notifyLoadingComplete();
@@ -65,6 +78,12 @@ export default function HomeScene() {
       <CustomCursor isHovering={!!hovered && heroVisible} />
 
       <div className="ib-root">
+        {/* Ambient nebula — slow-drifting color blobs behind everything */}
+        <div className="nebula-blob" style={{ width: 700, height: 700, background: "#4fd9e8", top: "5%",  left: "45%", opacity: 0.045, animationDuration: "26s", animationDelay:  "0s"  }} />
+        <div className="nebula-blob" style={{ width: 550, height: 550, background: "#a78bfa", top: "45%", left: "55%", opacity: 0.040, animationDuration: "33s", animationDelay: "-11s" }} />
+        <div className="nebula-blob" style={{ width: 450, height: 450, background: "#f5c842", top: "25%", left: "15%", opacity: 0.030, animationDuration: "21s", animationDelay:  "-6s" }} />
+        <div className="nebula-blob" style={{ width: 350, height: 350, background: "#fb923c", top: "70%", left: "30%", opacity: 0.025, animationDuration: "38s", animationDelay: "-18s" }} />
+
         <div className="vignette" />
 
         {hovered && heroVisible && (
@@ -116,13 +135,15 @@ export default function HomeScene() {
           </div>
         </div>
 
-        {/* Loading screen — shows once on initial app load */}
-        <div className={`loading-screen ${loading ? "visible" : ""}`}>
-          <div className="loading-label">Initialising universe</div>
-          <div className="loading-bar-track">
-            <div className="loading-bar-fill" />
+        {/* Loading screen — shows once on initial home load, skipped on direct planet URL */}
+        {showLoading && (
+          <div className={`loading-screen ${loading ? "visible" : ""}`}>
+            <div className="loading-label">Initialising universe</div>
+            <div className="loading-bar-track">
+              <div className="loading-bar-fill" />
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </>
   );
